@@ -1,0 +1,93 @@
+//@version=5
+indicator("Martin Luk EMA Sıkışma & Kırılım Radar", overlay=true, max_lines_count=50, max_labels_count=50)
+
+// --- AYARLAR ---
+grp_ema = "EMA Ayarları"
+emaFastLen = input.int(8, "Hızlı EMA", group=grp_ema)
+emaMidLen  = input.int(21, "Orta EMA", group=grp_ema)
+emaSlowLen = input.int(50, "Yavaş EMA", group=grp_ema)
+
+grp_sqz = "Sıkışma (Cluster) Ayarları"
+clusterPct = input.float(3.0, "Max EMA Yayılımı (%)", step=0.1, tooltip="EMA 8, 21 ve 50 arasındaki fark bu yüzdenin altındaysa sıkışma var sayılır.", group=grp_sqz)
+lookbackHi = input.int(10, "Kırılım İçin Bakılacak Son Mum Sayısı", group=grp_sqz)
+volMult    = input.float(1.2, "Kırılım Hacim Çarpanı", step=0.1, tooltip="Ortalama hacmin en az kaç katı olsun?", group=grp_sqz)
+
+grp_vis = "Görsel Ayarlar"
+showTable = input.bool(true, "Sağ Üst Bilgi Panelini Göster", group=grp_vis)
+
+// --- HESAPLAMALAR ---
+emaFast = ta.ema(close, emaFastLen)
+emaMid  = ta.ema(close, emaMidLen)
+emaSlow = ta.ema(close, emaSlowLen)
+
+// EMA Kümelenme (Sıkışma) Oranı
+maxEma = math.max(emaFast, math.max(emaMid, emaSlow))
+minEma = math.min(emaFast, math.min(emaMid, emaSlow))
+spreadPct = ((maxEma - minEma) / minEma) * 100
+isSqueezed = spreadPct <= clusterPct
+
+// Hacim Hesaplamaları
+volAvg = ta.sma(volume, 20)
+volDryUp = volume < (volAvg * 0.6)
+volSpike = volume >= (volAvg * volMult)
+
+// Kırılım (Breakout) Şartı
+// Son X barın en yükseğini kırma (mevcut mum hariç)
+recentHigh = ta.highest(high[1], lookbackHi)
+wasSqueezedRecently = ta.barssince(isSqueezed) <= 5 // Son 5 barda sıkışma oldu mu?
+isBreakout = wasSqueezedRecently and close > recentHigh and close > emaMid and volSpike and close > open
+
+// ADR & ATR Hesapları
+atr14 = ta.atr(14)
+atrPct = (atr14 / close) * 100
+adr20 = ta.sma((high - low) / low * 100, 20)
+high52w = ta.highest(high, 252)
+offHighPct = ((close - high52w) / high52w) * 100
+
+// Stop Seviyesi Önerisi (Sıkışmanın alt sınırı veya EMA 21 altı)
+suggestedStop = math.min(low, minEma) * 0.99
+
+// --- ÇİZİMLER ---
+plot(emaFast, "EMA 8", color=color.new(color.aqua, 0), linewidth=2)
+plot(emaMid,  "EMA 21", color=color.new(color.orange, 0), linewidth=2)
+plot(emaSlow, "EMA 50", color=color.new(color.fuchsia, 0), linewidth=2)
+
+// Sıkışma arka planı
+bgcolor(isSqueezed ? color.new(color.yellow, 88) : na, title="EMA Sıkışma Bölgesi")
+
+// Hacim kuruması olan mumların rengini hafif soluklaştır
+barcolor(volDryUp ? color.new(color.gray, 30) : na, title="Hacim Kuruması Mumu")
+
+// Kırılım Sinyali ve Direnç Çizgisi
+plotshape(isBreakout, title="Kırılım Sinyali", style=shape.triangleup, location=location.belowbar, color=color.lime, size=size.small, text="KIRILIM", textcolor=color.lime)
+
+// Kırılım anında Stop çizgisi / etiketi
+if isBreakout
+    label.new(bar_index, low * 0.97, "Stop:\n" + str.tostring(suggestedStop, "#.##"), color=color.new(color.red, 20), textcolor=color.white, style=label.style_label_up, size=size.tiny)
+
+// --- BİLGİ PANELİ (DASHBOARD) ---
+if showTable and barstate.islast
+    var table dash = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 25), border_color=color.gray, border_width=1)
+    
+    sqzColor = isSqueezed ? color.lime : color.orange
+    sqzText  = isSqueezed ? "EVET (" + str.tostring(spreadPct, "#.##") + "%)" : "HAYIR (" + str.tostring(spreadPct, "#.##") + "%)"
+    
+    atrColor = atrPct > 6.0 ? color.red : atrPct > 3.5 ? color.yellow : color.lime
+
+    table.cell(dash, 0, 0, "EMA Sıkışma", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 0, sqzText, text_color=sqzColor, text_size=size.small)
+
+    table.cell(dash, 0, 1, "ATR % (14)", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 1, str.tostring(atrPct, "#.##") + "%", text_color=atrColor, text_size=size.small)
+
+    table.cell(dash, 0, 2, "ADR % (20)", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 2, str.tostring(adr20, "#.##") + "%", text_color=color.white, text_size=size.small)
+
+    table.cell(dash, 0, 3, "52H Tepeden Uzaklık", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 3, str.tostring(offHighPct, "#.##") + "%", text_color=offHighPct < -30 ? color.red : color.yellow, text_size=size.small)
+
+    table.cell(dash, 0, 4, "Kırılım Direnci", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 4, str.tostring(recentHigh, "#.##"), text_color=color.aqua, text_size=size.small)
+
+    table.cell(dash, 0, 5, "Önerilen Stop", text_color=color.white, text_size=size.small)
+    table.cell(dash, 1, 5, str.tostring(suggestedStop, "#.##"), text_color=color.red, text_size=size.small)
