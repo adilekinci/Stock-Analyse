@@ -1,0 +1,225 @@
+//@version=6
+// Sektör Rotasyon Radarı
+// Sektör ETF'lerini SPY'a göre sıralar, makro verilerden senaryoyu okur, haftalık özet alarmı üretir.
+// SPY günlük grafiğinde kullan. Ağırlık ayarlama aracıdır, al-sat sinyali veya yatırım tavsiyesi değildir.
+indicator("Sektör Rotasyon Radarı", shorttitle = "Rotasyon", overlay = false, max_bars_back = 300)
+
+// ───────── AYARLAR
+string G1 = "Sektörler"
+string bench   = input.symbol("AMEX:SPY", "Kıyaslama endeksi", group = G1)
+int lenS       = input.int(21, "Kısa dönem (21 ≈ 1 ay)", minval = 5, maxval = 250, group = G1)
+int lenM       = input.int(63, "Orta dönem (63 ≈ 3 ay)", minval = 5, maxval = 250, group = G1)
+int lenL       = input.int(126, "Uzun dönem (126 ≈ 6 ay)", minval = 5, maxval = 250, group = G1)
+
+string colMode = input.string("Ayrı dönemler", "Sütunlar", options = ["Ayrı dönemler", "Bugüne kadar toplam"], group = G1, tooltip = "Ayrı dönemler: her sütun yalnızca kendi zaman dilimini gösterir. Toplam: 1, 3 ve 6 ayın hepsi bugün biter, iç içedir.")
+float speedThr = input.float(1.0, "Hız eşiği (aylık puan)", minval = 0, step = 0.5, group = G1, tooltip = "Kısa dönem, önceki dönemin aylık temposundan bu kadar farklıysa hız değişmiş sayılır.")
+
+string G2 = "İzlenen alan (çizgi)"
+string watchSym = input.symbol("NASDAQ:SMH", "İzlenen ETF", group = G2, tooltip = "Çizgi, bu ETF'nin endekse oranının kendi ortalamasından % uzaklığıdır. 0 üstü: ortalamanın üstünde.")
+int watchMa     = input.int(50, "Oranın ortalaması (gün)", minval = 5, maxval = 250, group = G2)
+int holdDays    = input.int(5, "Kaç gün üst üste üstünde kalsın", minval = 1, group = G2)
+
+string G3 = "Makro eşikler"
+float ismMin   = input.float(50, "ISM imalat alt sınır", group = G3)
+float hyMax    = input.float(5, "Riskli tahvil faiz farkı üst sınır (puan)", step = 0.5, group = G3)
+
+string G4 = "Panel"
+string txt     = input.string("Küçük", "Yazı boyu", options = ["Çok küçük", "Küçük", "Normal"], group = G4)
+string macroPos = input.string("Sol alt", "Senaryo tablosunun yeri", options = ["Sol alt", "Sol orta", "Alt orta", "Sol üst"], group = G4)
+string secPos  = input.string("Sağ üst", "Sektör tablosunun yeri", options = ["Sağ üst", "Sağ orta", "Sağ alt"], group = G4)
+
+if timeframe.in_seconds() > timeframe.in_seconds("1D")
+    runtime.error("Bu göstergeyi günlük (1D) grafikte kullan.")
+
+if lenS >= lenM or lenM >= lenL
+    runtime.error("Dönemler kısa < orta < uzun olmalı.")
+
+// ───────── SEKTÖR VERİSİ (oran = sektör / endeks)
+relAll() =>
+    [(close / close[lenS] - 1) * 100, (close / close[lenM] - 1) * 100, (close / close[lenL] - 1) * 100]
+
+getRel(string sym) =>
+    [s, m, l] = request.security(sym + "/" + bench, "D", relAll(), ignore_invalid_symbol = true)
+    [s, m, l]
+
+[s0, m0, l0]    = getRel("AMEX:XLK")
+[s1, m1, l1]    = getRel("AMEX:XLC")
+[s2, m2, l2]    = getRel("AMEX:XLY")
+[s3, m3, l3]    = getRel("AMEX:XLF")
+[s4, m4, l4]    = getRel("AMEX:XLI")
+[s5, m5, l5]    = getRel("AMEX:XLB")
+[s6, m6, l6]    = getRel("AMEX:XLE")
+[s7, m7, l7]    = getRel("AMEX:XLV")
+[s8, m8, l8]    = getRel("AMEX:XLP")
+[s9, m9, l9]    = getRel("AMEX:XLU")
+[s10, m10, l10] = getRel("AMEX:XLRE")
+[s11, m11, l11] = getRel("NASDAQ:SMH")
+[s12, m12, l12] = getRel("CBOE:IGV")
+[s13, m13, l13] = getRel("NASDAQ:CIBR")
+[s14, m14, l14] = getRel("AMEX:KRE")
+[s15, m15, l15] = getRel("CBOE:ITB")
+[s16, m16, l16] = getRel("AMEX:XBI")
+[s17, m17, l17] = getRel("CBOE:ITA")
+
+var array<string> names = array.from("Teknoloji (XLK)", "İletişim (XLC)", "Döngüsel tüketim (XLY)", "Finans (XLF)", "Sanayi (XLI)", "Malzeme (XLB)", "Enerji (XLE)", "Sağlık (XLV)", "Temel tüketim (XLP)", "Elektrik/su (XLU)", "Gayrimenkul (XLRE)", "Çip (SMH)", "Yazılım (IGV)", "Siber güvenlik (CIBR)", "Bölgesel banka (KRE)", "Konut (ITB)", "Biyoteknoloji (XBI)", "Savunma (ITA)")
+array<float> aS = array.from(s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17)
+array<float> aM = array.from(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17)
+array<float> aL = array.from(l0, l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, l14, l15, l16, l17)
+
+// Puan = üç dönemin ortalama farkı. Verisi olmayan en sona gider.
+int N = array.size(names)
+array<float> score = array.new_float(0)
+int valid = 0
+for i = 0 to N - 1
+    float v = (array.get(aS, i) + array.get(aM, i) + array.get(aL, i)) / 3
+    array.push(score, na(v) ? -1e9 : v)
+    valid += na(v) ? 0 : 1
+array<int> order = array.sort_indices(score, order.descending)
+
+// Düzey = orta ve uzun dönem ortalaması, hız = kısa dönem.
+phase(float s, float m, float lg) =>
+    float l = (m + lg) / 2
+    na(s) or na(l) ? "VERİ YOK" : l >= 0 and s >= 0 ? "LİDER" : l < 0 and s >= 0 ? "TOPARLANIYOR" : l >= 0 ? "GÜÇ KAYBI" : "ZAYIF"
+color cUp   = #4ade80
+color cDown = #ff8a8a
+color cMid  = #fbbf24
+color cRec  = #67e8f9
+color cNone = #b2b5be
+phaseColor(string p) =>
+    p == "LİDER" ? cUp : p == "TOPARLANIYOR" ? cRec : p == "GÜÇ KAYBI" ? cMid : p == "ZAYIF" ? cDown : cNone
+
+// İki toplam getiriden aradaki dönemin getirisi: uzun pencere / kısa pencere.
+slice(float longer, float shorter) => ((1 + longer / 100) / (1 + shorter / 100) - 1) * 100
+
+// Hız = kısa dönem, ondan önceki dönemin aynı uzunluğa çevrilmiş temposuyla karşılaştırılır.
+speed(float s, float m) =>
+    float pace = (math.pow(1 + slice(m, s) / 100, lenS / float(lenM - lenS)) - 1) * 100
+    float d = s - pace
+    na(d) ? "-" : math.abs(d) <= speedThr ? "SABİT" : s >= 0 ? (d > 0 ? "HIZLANIYOR" : "YAVAŞLIYOR") : d > 0 ? "DÜŞÜŞ YAVAŞLIYOR" : pace >= 0 ? "DÜŞÜŞE GEÇTİ" : "DÜŞÜŞ HIZLANIYOR"
+speedColor(string v) =>
+    v == "HIZLANIYOR" ? cUp : v == "YAVAŞLIYOR" ? cMid : v == "DÜŞÜŞ YAVAŞLIYOR" ? cRec : v == "DÜŞÜŞE GEÇTİ" or v == "DÜŞÜŞ HIZLANIYOR" ? cDown : cNone
+
+// ───────── MAKRO
+[ism, ismP]   = request.security("ECONOMICS:USBCOI", "1M", [close, close[1]], ignore_invalid_symbol = true)
+[cpi, cpiP]   = request.security("ECONOMICS:USIRYY", "1M", [close, close[1]], ignore_invalid_symbol = true)
+[fed, fedP]   = request.security("FRED:DFEDTARU", "1D", [close, close[180]], ignore_invalid_symbol = true)
+[crv, crvP]   = request.security("FRED:T10Y2Y", "1D", [close, close[126]], ignore_invalid_symbol = true)
+[hy, hyP]     = request.security("FRED:BAMLH0A0HYM2", "1D", [close, close[63]], ignore_invalid_symbol = true)
+
+bool macroOk = not na(ism) and not na(hy) and not na(fed) and not na(fedP)
+bool ismBad  = ism < ismMin
+bool hyBad   = hy > hyMax
+int scen = not macroOk ? 0 : ismBad and hyBad ? 3 : ismBad or hyBad ? 4 : fed < fedP ? 2 : fed > fedP ? 1 : 5
+scenName(int k) =>
+    switch k
+        1 => "FAİZ ARTIYOR, BÜYÜME SÜRÜYOR"
+        2 => "FED GEVŞİYOR, BÜYÜME SÜRÜYOR"
+        3 => "BÜYÜME BOZULUYOR"
+        4 => "UYARI: BİR BÜYÜME İŞARETİ BOZULDU"
+        5 => "FED BEKLEMEDE, BÜYÜME SÜRÜYOR"
+        => "MAKRO VERİ EKSİK"
+scenHint(int k) =>
+    switch k
+        1 => "Geçmişte öne çıkan: enerji, sağlık"
+        2 => "Toparlanmaya aday: konut, banka, çip"
+        3 => "Geçmişte dayanan: temel tüketim, sağlık, elektrik/su"
+        4 => "İkinci işaret de bozulursa savunmaya geçiş"
+        5 => "Belirgin sektör avantajı yok, sıralamaya bak"
+        => "Makro sembollerden biri okunamadı"
+
+// ───────── İZLENEN ALAN
+watchDist() =>
+    float ma = ta.sma(close, watchMa)
+    (close / ma - 1) * 100
+float wd = request.security(watchSym + "/" + bench, "D", watchDist(), ignore_invalid_symbol = true)
+int above = 0
+above := wd > 0 ? nz(above[1]) + 1 : 0
+bool watchUp = above == holdDays and barstate.isconfirmed
+plot(wd, "İzlenen oran, ortalamadan uzaklık %", color = wd > 0 ? color.green : color.red, linewidth = 2)
+hline(0, "Ortalama", color = color.gray)
+
+// ───────── PANEL
+string sz = txt == "Çok küçük" ? size.tiny : txt == "Normal" ? size.normal : size.small
+fmt(float v) => na(v) ? "-" : (v >= 0 ? "+" : "-") + str.tostring(math.abs(v), "0.0") + "%"
+string sp = secPos == "Sağ orta" ? position.middle_right : secPos == "Sağ alt" ? position.bottom_right : position.top_right
+string mp = macroPos == "Sol orta" ? position.middle_left : macroPos == "Alt orta" ? position.bottom_center : macroPos == "Sol üst" ? position.top_left : position.bottom_left
+// Tablolar fiyat grafiğinde, çizgi kendi panelinde durur.
+var table t = table.new(sp, 6, 20, border_width = 1, border_color = #363a45, force_overlay = true)
+var table mt = table.new(mp, 2, 9, border_width = 1, border_color = #363a45, force_overlay = true)
+color bg = #131722
+color hd = #2f3546
+cell(table tb, int c, int r, string s, color clr, color b) =>
+    table.cell(tb, c, r, s, text_color = clr, bgcolor = b, text_size = sz, text_halign = c == 0 ? text.align_left : text.align_right)
+pc(float v) => na(v) ? cNone : v >= 0 ? cUp : cDown
+arrow(float a, float b) => na(a) or na(b) ? "" : a > b ? "yükseliyor" : a < b ? "düşüyor" : "sabit"
+num(float v, string f) => na(v) ? "VERİ YOK" : str.tostring(v, f)
+
+per(int n) => n % 21 == 0 ? str.tostring(n / 21) + " ay" : str.tostring(n) + " gün"
+
+span(int a, int b) => a % 21 == 0 and b % 21 == 0 ? str.tostring(a / 21) + "-" + str.tostring(b / 21) + " ay önce" : str.tostring(a) + "-" + str.tostring(b) + " gün önce"
+
+if barstate.islast
+    cell(t, 0, 0, "Sektör, endekse göre", color.white, hd)
+    bool sep = colMode == "Ayrı dönemler"
+    cell(t, 1, 0, sep ? span(lenL, lenM) : per(lenL), color.white, hd)
+    cell(t, 2, 0, sep ? span(lenM, lenS) : per(lenM), color.white, hd)
+    cell(t, 3, 0, sep ? "Son " + per(lenS) : per(lenS), color.white, hd)
+    cell(t, 4, 0, "Hız", color.white, hd)
+    cell(t, 5, 0, "Durum", color.white, hd)
+    for r = 0 to N - 1
+        int i = array.get(order, r)
+        float a = array.get(aS, i)
+        float b = array.get(aM, i)
+        float c = array.get(aL, i)
+        string p = phase(a, b, c)
+        cell(t, 0, r + 1, array.get(names, i), color.white, bg)
+        float x1 = sep ? slice(c, b) : c
+        float x2 = sep ? slice(b, a) : b
+        string v = speed(a, b)
+        cell(t, 1, r + 1, fmt(x1), pc(x1), bg)
+        cell(t, 2, r + 1, fmt(x2), pc(x2), bg)
+        cell(t, 3, r + 1, fmt(a), pc(a), bg)
+        cell(t, 4, r + 1, v, speedColor(v), bg)
+        cell(t, 5, r + 1, p, phaseColor(p), bg)
+    cell(mt, 0, 0, "SENARYO", color.white, hd)
+    cell(mt, 1, 0, scenName(scen), cMid, hd)
+    cell(mt, 0, 1, "Not", color.white, bg)
+    cell(mt, 1, 1, scenHint(scen), color.white, bg)
+    cell(mt, 0, 2, "ISM imalat", color.white, bg)
+    cell(mt, 1, 2, num(ism, "0.0") + "  " + arrow(ism, ismP), ismBad ? cDown : cUp, bg)
+    cell(mt, 0, 3, "Enflasyon (yıllık %)", color.white, bg)
+    cell(mt, 1, 3, num(cpi, "0.0") + "  " + arrow(cpi, cpiP), color.white, bg)
+    cell(mt, 0, 4, "Fed faizi üst sınır (6 ay)", color.white, bg)
+    cell(mt, 1, 4, num(fed, "0.00") + "  " + arrow(fed, fedP), color.white, bg)
+    cell(mt, 0, 5, "10Y eksi 2Y (6 ay)", color.white, bg)
+    cell(mt, 1, 5, num(crv, "0.00") + "  " + arrow(crv, crvP), crv < 0 ? cDown : color.white, bg)
+    cell(mt, 0, 6, "Riskli tahvil farkı (3 ay)", color.white, bg)
+    cell(mt, 1, 6, num(hy, "0.00") + "  " + arrow(hy, hyP), hyBad ? cDown : cUp, bg)
+    cell(mt, 0, 7, "İzlenen oran", color.white, bg)
+    cell(mt, 1, 7, fmt(wd) + "  " + (above >= holdDays ? "üstünde kaldı" : above > 0 ? "yeni üstünde, " + str.tostring(above) + ". gün" : "ortalamanın altında"), pc(wd), bg)
+    // Sol alttaki TradingView logosu tablonun altında kalmasın
+    if macroPos == "Sol alt"
+        table.cell(mt, 0, 8, "", height = 7)
+
+// ───────── ALARMLAR ("Herhangi bir alert() çağrısı" seç)
+var int lastScen = 0
+bool scenChg = false
+if barstate.isconfirmed and scen != 0
+    scenChg := lastScen != 0 and scen != lastScen
+    lastScen := scen
+
+if barstate.isconfirmed and valid >= 6
+    if timeframe.change("1W")
+        string msg = "Haftalık rotasyon özeti. Senaryo: " + scenName(scen) + ". En güçlü:"
+        for r = 0 to 2
+            int i = array.get(order, r)
+            msg += " " + array.get(names, i) + " " + fmt(array.get(aS, i)) + "/" + fmt(array.get(aL, i)) + " " + speed(array.get(aS, i), array.get(aM, i)) + ";"
+        msg += " En zayıf:"
+        for r = valid - 1 to valid - 3
+            int i = array.get(order, r)
+            msg += " " + array.get(names, i) + " " + fmt(array.get(aS, i)) + "/" + fmt(array.get(aL, i)) + " " + speed(array.get(aS, i), array.get(aM, i)) + ";"
+        alert(msg + " (son kısa/uzun dönem toplamı, endekse göre)", alert.freq_once_per_bar_close)
+if scenChg
+    alert("Makro senaryo değişti: " + scenName(scen) + ". " + scenHint(scen), alert.freq_once_per_bar_close)
+if watchUp
+    alert(watchSym + " / endeks oranı " + str.tostring(holdDays) + " gündür ortalamasının üstünde: toparlanma işareti.", alert.freq_once_per_bar_close)
