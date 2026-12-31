@@ -60,11 +60,15 @@ getRel(string sym) =>
 [s15, m15, l15] = getRel("CBOE:ITB")
 [s16, m16, l16] = getRel("AMEX:XBI")
 [s17, m17, l17] = getRel("CBOE:ITA")
+// Temalar: resmi sektör değil, birkaç sektöre yayılan dar ve oynak ETF'ler
+[s18, m18, l18] = getRel("CBOE:WQTM")
+[s19, m19, l19] = getRel("NASDAQ:DRNZ")
+[s20, m20, l20] = getRel("NASDAQ:UFO")
 
-var array<string> names = array.from("Teknoloji (XLK)", "İletişim (XLC)", "Döngüsel tüketim (XLY)", "Finans (XLF)", "Sanayi (XLI)", "Malzeme (XLB)", "Enerji (XLE)", "Sağlık (XLV)", "Temel tüketim (XLP)", "Elektrik/su (XLU)", "Gayrimenkul (XLRE)", "Çip (SMH)", "Yazılım (IGV)", "Siber güvenlik (CIBR)", "Bölgesel banka (KRE)", "Konut (ITB)", "Biyoteknoloji (XBI)", "Savunma (ITA)")
-array<float> aS = array.from(s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17)
-array<float> aM = array.from(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17)
-array<float> aL = array.from(l0, l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, l14, l15, l16, l17)
+var array<string> names = array.from("Teknoloji (XLK)", "İletişim (XLC)", "Döngüsel tüketim (XLY)", "Finans (XLF)", "Sanayi (XLI)", "Malzeme (XLB)", "Enerji (XLE)", "Sağlık (XLV)", "Temel tüketim (XLP)", "Elektrik/su (XLU)", "Gayrimenkul (XLRE)", "Çip (SMH)", "Yazılım (IGV)", "Siber güvenlik (CIBR)", "Bölgesel banka (KRE)", "Konut (ITB)", "Biyoteknoloji (XBI)", "Savunma (ITA)", "Tema: Kuantum (WQTM)", "Tema: Drone (DRNZ)", "Tema: Uzay (UFO)")
+array<float> aS = array.from(s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20)
+array<float> aM = array.from(m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19, m20)
+array<float> aL = array.from(l0, l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, l14, l15, l16, l17, l18, l19, l20)
 
 // Puan = üç dönemin ortalama farkı. Verisi olmayan en sona gider.
 int N = array.size(names)
@@ -144,7 +148,7 @@ fmt(float v) => na(v) ? "-" : (v >= 0 ? "+" : "-") + str.tostring(math.abs(v), "
 string sp = secPos == "Sağ orta" ? position.middle_right : secPos == "Sağ alt" ? position.bottom_right : position.top_right
 string mp = macroPos == "Sol orta" ? position.middle_left : macroPos == "Alt orta" ? position.bottom_center : macroPos == "Sol üst" ? position.top_left : position.bottom_left
 // Tablolar fiyat grafiğinde, çizgi kendi panelinde durur.
-var table t = table.new(sp, 6, 20, border_width = 1, border_color = #363a45, force_overlay = true)
+var table t = table.new(sp, 6, 24, border_width = 1, border_color = #363a45, force_overlay = true)
 var table mt = table.new(mp, 2, 9, border_width = 1, border_color = #363a45, force_overlay = true)
 color bg = #131722
 color hd = #2f3546
@@ -172,7 +176,7 @@ if barstate.islast
         float b = array.get(aM, i)
         float c = array.get(aL, i)
         string p = phase(a, b, c)
-        cell(t, 0, r + 1, array.get(names, i), color.white, bg)
+        cell(t, 0, r + 1, array.get(names, i), str.startswith(array.get(names, i), "Tema") ? #c4b5fd : color.white, bg)
         float x1 = sep ? slice(c, b) : c
         float x2 = sep ? slice(b, a) : b
         string v = speed(a, b)
