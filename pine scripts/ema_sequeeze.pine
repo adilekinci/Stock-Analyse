@@ -1,93 +1,223 @@
-//@version=5
-indicator("Martin Luk EMA Sıkışma & Kırılım Radar", overlay=true, max_lines_count=50, max_labels_count=50)
+//@version=6
+// Sıkışma & Kırılım Radarı
+// "Martin Luk & Qullamaggie FULL Radar" scriptinin genişletilmiş hali. Günlük grafik için.
+// Sinyaller yalnızca mum kapanınca kesinleşir. Yatırım tavsiyesi değildir.
+indicator("Sıkışma & Kırılım Radarı", shorttitle = "Sıkışma Radarı", overlay = true, max_labels_count = 200, max_bars_back = 300)
 
-// --- AYARLAR ---
-grp_ema = "EMA Ayarları"
-emaFastLen = input.int(8, "Hızlı EMA", group=grp_ema)
-emaMidLen  = input.int(21, "Orta EMA", group=grp_ema)
-emaSlowLen = input.int(50, "Yavaş EMA", group=grp_ema)
+// ───────── AYARLAR
+string G1 = "EMA & 200 Günlük Ortalama"
+int emaFastLen   = input.int(8, "Hızlı EMA", minval = 1, group = G1)
+int emaMidLen    = input.int(21, "Orta EMA", minval = 1, group = G1)
+int emaSlowLen   = input.int(50, "Yavaş EMA", minval = 1, group = G1)
+int ma200Len     = input.int(200, "200 Günlük Ortalama", minval = 1, group = G1)
+string ma200Type = input.string("SMA", "200 Günlük Tip", options = ["SMA", "EMA"], group = G1)
 
-grp_sqz = "Sıkışma (Cluster) Ayarları"
-clusterPct = input.float(3.0, "Max EMA Yayılımı (%)", step=0.1, tooltip="EMA 8, 21 ve 50 arasındaki fark bu yüzdenin altındaysa sıkışma var sayılır.", group=grp_sqz)
-lookbackHi = input.int(10, "Kırılım İçin Bakılacak Son Mum Sayısı", group=grp_sqz)
-volMult    = input.float(1.2, "Kırılım Hacim Çarpanı", step=0.1, tooltip="Ortalama hacmin en az kaç katı olsun?", group=grp_sqz)
+string G2 = "Sıkışma & Kırılım"
+string sqzMode   = input.string("ADR'ye göre", "Sıkışma sınırı", options = ["ADR'ye göre", "Sabit %"], group = G2, tooltip = "ADR'ye göre: sınır her hissenin kendi günlük hareketine uyar.")
+float sqzAdr     = input.float(1.0, "En çok EMA yayılımı (x ADR)", minval = 0.1, step = 0.1, group = G2)
+float sqzPct     = input.float(3.0, "En çok EMA yayılımı (sabit %)", minval = 0.1, step = 0.1, group = G2)
+int lookbackHi   = input.int(10, "Kırılım direnci (bar)", minval = 2, group = G2)
+int majorHi      = input.int(30, "Ana direnç (bar)", minval = 5, group = G2, tooltip = "Kısa direnç eski tepeyi pencereden çıkarınca kendiliğinden düşer. Ana direnç bunu görmeni sağlar.")
+int volLen       = input.int(20, "Hacim ortalaması (bar)", minval = 2, group = G2)
+float volMult    = input.float(1.2, "Kırılım hacim çarpanı", minval = 0, step = 0.1, group = G2, tooltip = "0 yaparsan hacim şartı kapanır.")
+int cooldown     = input.int(10, "Tekrar sinyal için bekleme (bar)", minval = 0, group = G2)
 
-grp_vis = "Görsel Ayarlar"
-showTable = input.bool(true, "Sağ Üst Bilgi Panelini Göster", group=grp_vis)
+string G3 = "Yapı (VAR / YOK)"
+float priorMin   = input.float(30, "Ön yükseliş en az %", minval = 5, step = 5, group = G3)
+int priorLen     = input.int(60, "Ön yükseliş penceresi (bar)", minval = 20, maxval = 200, group = G3)
+float contrMax   = input.float(0.75, "Daralma oranı", minval = 0.1, maxval = 1, step = 0.05, group = G3, tooltip = "Son 5 barın fiyat aralığı, önceki 10 barın aralığının en çok bu kadarı olmalı.")
+float nearMax    = input.float(25, "52H tepeye en çok uzaklık %", minval = 1, step = 5, group = G3)
+int minStruct    = input.int(0, "Sinyal için gereken yapı puanı (0-4)", minval = 0, maxval = 4, group = G3, tooltip = "0 = yapı yalnızca panelde gösterilir. Geçmiş testte bu şartları zorunlu yapmak sonucu iyileştirmedi.")
 
-// --- HESAPLAMALAR ---
-emaFast = ta.ema(close, emaFastLen)
-emaMid  = ta.ema(close, emaMidLen)
-emaSlow = ta.ema(close, emaSlowLen)
+string G4 = "Stop"
+string stopMode  = input.string("EMA altı", "Stop yeri", options = ["EMA altı", "Günün dibi"], group = G4)
+float maxStopAdr = input.float(1.0, "Stop en çok (x ADR)", minval = 0.1, step = 0.1, group = G4, tooltip = "Stop bundan genişse uyarı çıkar.")
 
-// EMA Kümelenme (Sıkışma) Oranı
-maxEma = math.max(emaFast, math.max(emaMid, emaSlow))
-minEma = math.min(emaFast, math.min(emaMid, emaSlow))
-spreadPct = ((maxEma - minEma) / minEma) * 100
-isSqueezed = spreadPct <= clusterPct
+string G5 = "RSI & Göreceli Güç"
+int rsiLen       = input.int(14, "RSI periyodu", minval = 1, group = G5)
+int rsiMaLen     = input.int(14, "RSI ortalama periyodu", minval = 1, group = G5)
+string rsBench   = input.symbol("NASDAQ:QQQ", "Kıyaslama endeksi", group = G5)
+int rsLookbk     = input.int(63, "RS performans periyodu (63 ≈ 3 ay)", minval = 1, group = G5)
+int mansLong     = input.int(200, "Mansfield uzun (bar)", minval = 10, group = G5)
+int mansShort    = input.int(52, "Mansfield kısa (bar)", minval = 5, group = G5)
 
-// Hacim Hesaplamaları
-volAvg = ta.sma(volume, 20)
-volDryUp = volume < (volAvg * 0.6)
-volSpike = volume >= (volAvg * volMult)
+string G6 = "Görsel"
+bool showTable   = input.bool(true, "Paneli göster", group = G6)
+string tablePos  = input.string("Sağ üst", "Panel yeri", options = ["Sağ üst", "Sağ alt", "Sol alt"], group = G6)
+bool compact     = input.bool(false, "Kısa panel", group = G6, tooltip = "Yalnızca kırılım, sıkışma, yapı, direnç ve stop satırlarını gösterir.")
+bool show200     = input.bool(true, "200 günlük ortalamayı çiz", group = G6)
 
-// Kırılım (Breakout) Şartı
-// Son X barın en yükseğini kırma (mevcut mum hariç)
-recentHigh = ta.highest(high[1], lookbackHi)
-wasSqueezedRecently = ta.barssince(isSqueezed) <= 5 // Son 5 barda sıkışma oldu mu?
-isBreakout = wasSqueezedRecently and close > recentHigh and close > emaMid and volSpike and close > open
+// ───────── HESAPLAR
+float emaFast = ta.ema(close, emaFastLen)
+float emaMid  = ta.ema(close, emaMidLen)
+float emaSlow = ta.ema(close, emaSlowLen)
+float smaL    = ta.sma(close, ma200Len)
+float emaL    = ta.ema(close, ma200Len)
+float ma200   = ma200Type == "SMA" ? smaL : emaL
 
-// ADR & ATR Hesapları
-atr14 = ta.atr(14)
-atrPct = (atr14 / close) * 100
-adr20 = ta.sma((high - low) / low * 100, 20)
-high52w = ta.highest(high, 252)
-offHighPct = ((close - high52w) / high52w) * 100
+float adr     = ta.sma((high - low) / low * 100, 20)
+float atrPct  = ta.atr(14) / close * 100
+float volAvg  = ta.sma(volume, volLen)
+float rvol    = volAvg > 0 ? volume / volAvg : 0
+float rsiVal  = ta.rsi(close, rsiLen)
+float rsiMa   = ta.sma(rsiVal, rsiMaLen)
 
-// Stop Seviyesi Önerisi (Sıkışmanın alt sınırı veya EMA 21 altı)
-suggestedStop = math.min(low, minEma) * 0.99
+// Sıkışma
+float maxEma    = math.max(emaFast, emaMid, emaSlow)
+float minEma    = math.min(emaFast, emaMid, emaSlow)
+float spreadPct = (maxEma - minEma) / minEma * 100
+float sqzLimit  = sqzMode == "Sabit %" ? sqzPct : adr * sqzAdr
+bool isSqueezed = spreadPct <= sqzLimit
+int sinceSqz    = ta.barssince(isSqueezed)
 
-// --- ÇİZİMLER ---
-plot(emaFast, "EMA 8", color=color.new(color.aqua, 0), linewidth=2)
-plot(emaMid,  "EMA 21", color=color.new(color.orange, 0), linewidth=2)
-plot(emaSlow, "EMA 50", color=color.new(color.fuchsia, 0), linewidth=2)
+// Yeni halka arzlarda pencereler eldeki bar sayısına iner
+int past        = math.max(bar_index, 1)
+int priorWin    = math.min(past, priorLen)
+int majorWin    = math.min(past, majorHi)
+int yearWin     = math.min(bar_index + 1, 252)
+bool young      = na(emaSlow)
+// 50 günlük yokken 8 ve 21 zaten sınırdan uzaksa sıkışma olmadığı kesindir
+float spread2   = math.abs(emaFast - emaMid) / math.min(emaFast, emaMid) * 100
+bool noSqz      = young and spread2 > sqzLimit
 
-// Sıkışma arka planı
-bgcolor(isSqueezed ? color.new(color.yellow, 88) : na, title="EMA Sıkışma Bölgesi")
+// Yapı 1: ön yükseliş = penceredeki dipten sonraki tepeye çıkış, en az yarısı korunmuş
+float baseLow  = ta.lowest(low[1], priorWin)
+int baseOff    = -ta.lowestbars(low[1], priorWin)
+float baseHigh = na
+if not na(baseLow)
+    baseHigh := high[1]
+    for i = 1 to baseOff + 1
+        baseHigh := math.max(baseHigh, high[i])
+float priorPct = (baseHigh / baseLow - 1) * 100
+float low5     = ta.lowest(low[1], 5)
+float kept     = baseHigh > baseLow ? (low5 - baseLow) / (baseHigh - baseLow) : 0
+bool hasPrior  = bar_index >= 20 and priorPct >= priorMin and kept >= 0.5
 
-// Hacim kuruması olan mumların rengini hafif soluklaştır
-barcolor(volDryUp ? color.new(color.gray, 30) : na, title="Hacim Kuruması Mumu")
+// Yapı 2: yükselen dipler = art arda üç 5 barlık bölümün dipleri yükseliyor
+float lowB     = ta.lowest(low[6], 5)
+float lowC     = ta.lowest(low[11], 5)
+bool hasHL     = low5 > lowB and lowB > lowC
 
-// Kırılım Sinyali ve Direnç Çizgisi
-plotshape(isBreakout, title="Kırılım Sinyali", style=shape.triangleup, location=location.belowbar, color=color.lime, size=size.small, text="KIRILIM", textcolor=color.lime)
+// Yapı 3: daralma = son 5 barın aralığı önceki 10 barın aralığından belirgin dar
+float rngNow   = ta.highest(high[1], 5) / low5 - 1
+float rngOld   = ta.highest(high[6], 10) / ta.lowest(low[6], 10) - 1
+float contr    = rngOld > 0 ? rngNow / rngOld : na
+bool hasContr  = contr <= contrMax
 
-// Kırılım anında Stop çizgisi / etiketi
-if isBreakout
-    label.new(bar_index, low * 0.97, "Stop:\n" + str.tostring(suggestedStop, "#.##"), color=color.new(color.red, 20), textcolor=color.white, style=label.style_label_up, size=size.tiny)
+// Yapı 4: 52 haftalık tepeye yakınlık
+float high52    = ta.highest(high, yearWin)
+float offHigh   = (close / high52 - 1) * 100
+bool hasNear    = offHigh >= -nearMax
+int structScore = (hasPrior ? 1 : 0) + (hasHL ? 1 : 0) + (hasContr ? 1 : 0) + (hasNear ? 1 : 0)
 
-// --- BİLGİ PANELİ (DASHBOARD) ---
+// Göreceli güç
+float bench     = request.security(rsBench, timeframe.period, close)
+float rsDiff    = (close / close[rsLookbk] - bench / bench[rsLookbk]) * 100
+float ratio     = close / bench
+float mansL     = (ratio / ta.sma(ratio, mansLong) - 1) * 100
+float mansS     = (ratio / ta.sma(ratio, mansShort) - 1) * 100
+
+// Kırılım: yalnızca kapanmış mumda, aynı harekette bir kez (stop olduysa yeni kırılım sayılır)
+float recentHigh = ta.highest(high[1], lookbackHi)
+float majorHigh  = ta.highest(high[1], majorWin)
+bool volOk       = volMult == 0 or volume >= volAvg * volMult
+bool rawBreak    = sinceSqz <= 5 and close > recentHigh and close > emaMid and close > open and volOk and structScore >= minStruct
+int sinceRaw     = ta.barssince(rawBreak[1])
+var bool sigStopped = false
+bool newBreak    = rawBreak and (na(sinceRaw) or sinceRaw >= cooldown or sigStopped)
+bool signal      = newBreak and barstate.isconfirmed
+
+// Stop ve genişliği
+float stopNow    = stopMode == "EMA altı" ? math.min(low, minEma) * 0.99 : low * 0.995
+float stopAdr    = (close / stopNow - 1) * 100 / adr
+bool stopWide    = stopAdr > maxStopAdr
+var float sigStop    = na
+var float sigStopAdr = na
+var int sigBar       = na
+var float sigLevel   = na
+bool stopHit = not signal and not sigStopped and not na(sigStop) and bar_index - sigBar <= cooldown and low <= sigStop
+if stopHit
+    sigStopped := true
+if signal
+    sigStopped := false
+    sigLevel   := recentHigh
+    sigStop    := stopNow
+    sigStopAdr := stopAdr
+    sigBar     := bar_index
+
+// ───────── ÇİZİMLER
+plot(emaFast, "Hızlı EMA", color = color.aqua, linewidth = 2)
+plot(emaMid, "Orta EMA", color = color.orange, linewidth = 2)
+plot(emaSlow, "Yavaş EMA", color = color.fuchsia, linewidth = 2)
+plot(show200 ? ma200 : na, "MA 200", color = color.red, linewidth = 2)
+bgcolor(isSqueezed ? color.new(color.yellow, 88) : na, title = "Sıkışma bölgesi")
+bool volDry = barstate.isconfirmed and volume < volAvg * 0.6
+barcolor(volDry ? color.new(color.gray, 30) : na, title = "Hacim kuruması")
+
+if signal
+    string t = "Stop " + str.tostring(stopNow, "#.##") + "\nGenişlik " + str.tostring(stopAdr, "#.#") + " ADR" + (stopWide ? " (GENİŞ)" : " (uygun)")
+    label.new(bar_index, low, "KIRILIM", yloc = yloc.belowbar, style = label.style_label_up, color = color.new(stopWide ? color.orange : color.green, 20), textcolor = color.white, size = size.tiny, tooltip = t)
+
+// ───────── PANEL
+// Üstteki boş satır ve sağdaki boş sütun, paneli TradingView düğmelerinden ve fiyat etiketlerinden uzak tutar.
+string dashPos = tablePos == "Sağ alt" ? position.bottom_right : tablePos == "Sol alt" ? position.bottom_left : position.top_right
+var table dash = table.new(dashPos, 3, 18)
+
+row(int r, string name, string val, color clr) =>
+    color bg = color.new(color.black, r % 2 == 0 ? 15 : 25)
+    table.cell(dash, 0, r + 1, name, text_color = color.white, text_size = size.small, text_halign = text.align_left, bgcolor = bg)
+    table.cell(dash, 1, r + 1, val, text_color = clr, text_size = size.small, text_halign = text.align_right, bgcolor = bg)
+
+yn(bool ok) => ok ? "VAR" : "YOK"
+ynClr(bool ok) => ok ? color.lime : color.orange
+string NODATA = "VERİ YOK"
+num(float x, string f) => na(x) ? NODATA : str.tostring(x, f)
+
 if showTable and barstate.islast
-    var table dash = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 25), border_color=color.gray, border_width=1)
-    
-    sqzColor = isSqueezed ? color.lime : color.orange
-    sqzText  = isSqueezed ? "EVET (" + str.tostring(spreadPct, "#.##") + "%)" : "HAYIR (" + str.tostring(spreadPct, "#.##") + "%)"
-    
-    atrColor = atrPct > 6.0 ? color.red : atrPct > 3.5 ? color.yellow : color.lime
+    bool recent  = not na(sigBar) and bar_index - sigBar <= cooldown
+    bool active  = recent and not sigStopped
+    bool faded   = active and close < sigLevel
+    string ago   = " (" + str.tostring(bar_index - sigBar) + " bar önceki sinyal)"
+    string brk  = signal ? "VAR" : newBreak ? "GÜN İÇİ (kesin değil)" : recent and sigStopped ? "STOP OLDU" + ago : faded ? "GERİ DÜŞTÜ" + ago : active ? "VAR" + ago : young ? NODATA + " (" + str.tostring(bar_index + 1) + " / " + str.tostring(emaSlowLen) + " bar)" : "YOK"
+    float lowEma    = na(minEma) ? math.min(emaFast, nz(emaMid, emaFast)) : minEma
+    float ifStop    = stopMode == "EMA altı" ? lowEma * 0.99 : na
+    float ifStopAdr = (recentHigh / ifStop - 1) * 100 / adr
+    string stopTxt  = active ? str.tostring(sigStop, "#.##") + " (" + str.tostring(sigStopAdr, "#.#") + " ADR)" : stopMode != "EMA altı" ? "kırılım gününün dibi" : na(ifStop) ? NODATA : "kırılırsa ~" + str.tostring(ifStop, "#.##") + " (" + str.tostring(ifStopAdr, "#.#") + " ADR)"
+    float shownAdr  = active ? sigStopAdr : ifStopAdr
+    color stopClr   = na(shownAdr) ? color.gray : shownAdr > maxStopAdr ? color.orange : color.lime
+    string dayOpen  = barstate.isconfirmed ? "" : " gün bitmedi"
 
-    table.cell(dash, 0, 0, "EMA Sıkışma", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 0, sqzText, text_color=sqzColor, text_size=size.small)
+    if tablePos == "Sağ üst"
+        table.cell(dash, 0, 0, "", height = 5)
+    if tablePos != "Sol alt"
+        table.cell(dash, 2, 1, "", width = 4)
+    row(0, "KIRILIM", brk, signal ? color.lime : newBreak ? color.yellow : recent and sigStopped ? color.red : faded ? color.orange : active ? color.lime : color.silver)
+    string sqzTxt = noSqz ? "YOK (hızlı/orta: %" + str.tostring(spread2, "#.#") + " / sınır %" + str.tostring(sqzLimit, "#.#") + ")" : na(spreadPct) or na(sqzLimit) ? NODATA : yn(isSqueezed) + " (%" + str.tostring(spreadPct, "#.#") + " / sınır %" + str.tostring(sqzLimit, "#.#") + ")"
+    row(1, "Sıkışma", sqzTxt, sqzTxt == NODATA ? color.silver : ynClr(isSqueezed))
+    row(2, "Ön yükseliş", bar_index < 20 ? NODATA : yn(hasPrior) + " (%" + str.tostring(priorPct, "#") + ", korunan %" + str.tostring(math.max(kept, 0) * 100, "#") + ")", ynClr(hasPrior))
+    row(3, "Yükselen dipler", na(lowC) ? NODATA : yn(hasHL) + " (" + str.tostring(lowC, "#.#") + " → " + str.tostring(lowB, "#.#") + " → " + str.tostring(low5, "#.#") + ")", ynClr(hasHL))
+    row(4, "Daralma", na(contr) ? NODATA : yn(hasContr) + " (" + str.tostring(contr, "#.##") + "x)", ynClr(hasContr))
+    row(5, yearWin < 252 ? "Tepeye yakın (" + str.tostring(yearWin) + " bar)" : "52H tepeye yakın", yn(hasNear) + " (%" + str.tostring(offHigh, "#.#") + ")", ynClr(hasNear))
+    row(6, "Yapı puanı", str.tostring(structScore) + " / 4", structScore >= 3 ? color.lime : structScore == 2 ? color.yellow : color.orange)
+    row(7, "Kırılım direnci (" + str.tostring(lookbackHi) + ")", str.tostring(recentHigh, "#.##"), color.aqua)
+    row(8, "Ana direnç (" + str.tostring(majorWin) + ")", str.tostring(majorHigh, "#.##"), color.aqua)
+    row(9, "Stop", stopTxt + (na(shownAdr) ? "" : shownAdr > maxStopAdr ? " GENİŞ" : " UYGUN"), stopClr)
+    if not compact
+        row(10, "ADR (20) / ATR (14)", "%" + str.tostring(adr, "#.#") + " / %" + str.tostring(atrPct, "#.#"), color.white)
+        row(11, "Hacim (RVOL)", str.tostring(volume, format.volume) + " (" + str.tostring(rvol, "#.##") + "x)" + dayOpen, rvol >= 1.2 ? color.lime : color.white)
+        row(12, "RSI / Ort.", str.tostring(rsiVal, "#.#") + " / " + str.tostring(rsiMa, "#.#"), rsiVal >= 60 ? color.lime : rsiVal <= 40 ? color.red : rsiVal > rsiMa ? color.aqua : color.orange)
+        row(13, "RS farkı (" + str.tostring(rsLookbk) + " bar)", num(rsDiff, "+#.#;-#.#") + (na(rsDiff) ? "" : "%"), na(rsDiff) ? color.silver : rsDiff > 0 ? color.lime : color.red)
+        row(14, "Mansfield (" + str.tostring(mansLong) + " / " + str.tostring(mansShort) + ")", na(mansL) and na(mansS) ? NODATA : num(mansL, "+#.#;-#.#") + " / " + num(mansS, "+#.#;-#.#"), na(mansL) or na(mansS) ? color.silver : mansL > 0 and mansS > 0 ? color.lime : mansL <= 0 and mansS <= 0 ? color.red : color.yellow)
+        row(15, "MA 200", na(ma200) ? NODATA : str.tostring(ma200, "#.##") + " (" + str.tostring((close / ma200 - 1) * 100, "+#.#;-#.#") + "%)", na(ma200) ? color.silver : close >= ma200 ? color.lime : color.red)
+    if not timeframe.isdaily
+        row(compact ? 10 : 16, "Uyarı", "Günlük grafikte kullan", color.yellow)
 
-    table.cell(dash, 0, 1, "ATR % (14)", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 1, str.tostring(atrPct, "#.##") + "%", text_color=atrColor, text_size=size.small)
-
-    table.cell(dash, 0, 2, "ADR % (20)", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 2, str.tostring(adr20, "#.##") + "%", text_color=color.white, text_size=size.small)
-
-    table.cell(dash, 0, 3, "52H Tepeden Uzaklık", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 3, str.tostring(offHighPct, "#.##") + "%", text_color=offHighPct < -30 ? color.red : color.yellow, text_size=size.small)
-
-    table.cell(dash, 0, 4, "Kırılım Direnci", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 4, str.tostring(recentHigh, "#.##"), text_color=color.aqua, text_size=size.small)
-
-    table.cell(dash, 0, 5, "Önerilen Stop", text_color=color.white, text_size=size.small)
-    table.cell(dash, 1, 5, str.tostring(suggestedStop, "#.##"), text_color=color.red, text_size=size.small)
+// ───────── ALARMLAR
+bool sqzStart = isSqueezed and not isSqueezed[1] and barstate.isconfirmed
+bool ready    = isSqueezed and structScore >= 3
+bool readyNew = ready and not ready[1] and barstate.isconfirmed
+alertcondition(signal, "Kırılım (kapanışta)", "{{ticker}}: sıkışma sonrası kırılım, kapanış {{close}}. Stop genişliğini panelden kontrol et.")
+alertcondition(signal and not stopWide, "Kırılım, stop dar", "{{ticker}}: kırılım ve stop sınırın içinde, kapanış {{close}}.")
+alertcondition(stopHit, "Sinyalin stopu çalıştı", "{{ticker}}: son kırılımın stop seviyesi görüldü, fiyat {{close}}.")
+alertcondition(sqzStart, "Sıkışma başladı", "{{ticker}}: EMA sıkışması başladı, kapanış {{close}}.")
+alertcondition(readyNew, "Sıkışma + yapı hazır", "{{ticker}}: sıkışma var, yapı puanı en az 3, kapanış {{close}}.")
